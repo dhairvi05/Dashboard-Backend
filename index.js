@@ -58,6 +58,19 @@ app.get("/test-route", (req, res) => {
   res.send("Test route working");
 });
 
+// PROJECTS
+app.get("/projects", async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT pr_id, pr_name FROM projects ORDER BY pr_id`
+    );
+    res.json(result.rows);
+  } catch(err) {
+    console.error(err);
+    res.status(500).json({error: "Failed to fetch projects"});
+  }
+});
+
 // CLINICIANS
 app.get("/clinicians", async (req, res) => {
   try {
@@ -116,11 +129,18 @@ app.get("/clinicians-with-patients", async (req, res) => {
 
 // CLINICIANS FULL
 app.get("/clinicians-full", async (req,res) => {
+  const { projectId } = req.query;
   try {
+    console.log(
+      "CLINICIANS-FULL HIT",
+      "projectId =", projectId,
+      "params =", projectId ? [Number(projectId)] : []
+    );
     const result = await pool.query(`
       SELECT DISTINCT ON (p.p_id)
       p.p_id,
       p.p_name,
+      p.project_id,
       p.p_email,
       p.age,
       p.money_spent,
@@ -131,6 +151,7 @@ app.get("/clinicians-full", async (req,res) => {
       p.charge_cycles,
       p.number_of_cycles,
       p.date_issued,
+      pr.pr_name AS project_name,
       c.cl_name,
       c.cl_email,
       c.date_visited,
@@ -142,13 +163,17 @@ app.get("/clinicians-full", async (req,res) => {
       FROM patients p
       LEFT JOIN clinician c ON c.p_id = p.p_id
       JOIN grippy g ON p.g_id = g.g_id
-      ORDER BY p.p_id, c.date_visited DESC;
-    `);
+      JOIN projects pr ON p.project_id = pr.pr_id
+      ${projectId ? "WHERE p.project_id = $1" : ""}
+      ORDER BY p.p_id, c.date_visited DESC;`,
+    projectId ? [Number(projectId)] : []
+  );
     res.json(result.rows);
   } catch(err) {
-    console.error("DB ERROR:",err.message);
+    console.error("CLINICIANS-FULL ERROR >",err.message);
     res.status(500).json({error: err.message});
   }
+  console.log("CLINICIANS FULL projectId =", projectId, typeof projectId);
 });
 
 // PATIENTS PROCESS STAGES
@@ -176,6 +201,7 @@ const mapStageKey = (name) => {
 };
 
 app.get("/patients", async (req, res) => {
+  const { projectId } = req.query;
   try {
     const patientsResult = await pool.query(`
       SELECT
@@ -183,7 +209,9 @@ app.get("/patients", async (req, res) => {
         p_name,
         money_spent
       FROM patients
-    `);
+      ${projectId ? "WHERE project_id = $1" : ""}`,
+    projectId ? [projectId] : []
+  );
 
     const patients = [];
 

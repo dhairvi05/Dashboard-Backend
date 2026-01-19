@@ -1,0 +1,512 @@
+const express = require("express");
+const cors = require("cors");
+const pool = require("./db");
+
+const app = express();
+
+const addDays = (date, days) => {
+  const d = new Date(date);
+  d.setDate(d.getDate() + days);
+  return d;
+};
+
+const addMonths = (date, months) => {
+  const d = new Date(date);
+  d.setMonth(d.getMonth() + months);
+  return d;
+};
+
+const toSQLDate = (date) => {
+  return date.toISOString().split("T")[0]; 
+};
+
+const STAGE_ORDER = [
+  'enquire',
+  'evaluation',
+  'rehabilitation',
+  'demo',
+  'trialFit',
+  'fitment',
+  'oneMonthFollowUp',
+  'threeMonthFollowUp',
+];
+
+function getCurrentStage(processStages) {
+  let currentStage = 1;
+
+  STAGE_ORDER.forEach((stageKey, index) => {
+    if (processStages?.[stageKey]?.completed) {
+      currentStage = index + 1;
+    }
+  });
+
+  return currentStage;
+}
+
+app.use(cors());
+app.use(express.json());
+
+pool.query("SELECT 1")
+  .then(() => console.log("PostgreSQL connected successfully"))
+  .catch(err => console.error("PostgreSQL connection error", err));
+
+app.get("/", (req, res) => {
+  res.send("Backend is running");
+});
+
+app.get("/test-route", (req, res) => {
+  res.send("Test route working");
+});
+
+// CLINICIANS
+app.get("/clinicians", async (req, res) => {
+  try {
+    const result = await pool.query("SELECT * FROM clinician");
+    res.json(result.rows);
+  } catch (err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+app.post("/clinicians", async (req, res) => {
+  const {
+    cl_name,
+    cl_email,
+    date_visited,
+    date_sent,
+    service_provided,
+    p_id
+  } = req.body;
+  try {
+    const result = await pool.query(
+      `INSERT INTO clinician (cl_name, cl_email, date_visited, date_sent, service_provided, p_id)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *`,
+      [cl_name, cl_email, date_visited, date_sent, service_provided, p_id]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+// CLINICIANS_PATIENTS
+app.get("/clinicians-with-patients", async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        c.cl_id,
+        c.cl_name,
+        c.cl_email,
+        c.date_visited,
+        c.service_provided,
+        p.p_id
+      FROM clinician c
+      JOIN patients p
+        ON c.p_id = p.p_id
+    `);
+    res.json(result.rows);
+    } catch (err) {
+      console.error("DB ERROR:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+});
+
+// CLINICIANS FULL
+app.get("/clinicians-full", async (req,res) => {
+  try {
+    const result = await pool.query(`
+      SELECT DISTINCT ON (p.p_id)
+      p.p_id,
+      p.p_name,
+      p.p_email,
+      p.age,
+      p.money_spent,
+      p.next_service_call,
+      p.usage_hours,
+      p.max_temp,
+      p.min_temp,
+      p.charge_cycles,
+      p.number_of_cycles,
+      p.date_issued,
+      c.cl_name,
+      c.cl_email,
+      c.date_visited,
+      c.date_sent,
+      c.service_provided,
+      g.g_id,
+      g.status AS g_status,
+      g.issue_date
+      FROM patients p
+      LEFT JOIN clinician c ON c.p_id = p.p_id
+      JOIN grippy g ON p.g_id = g.g_id
+      ORDER BY p.p_id, c.date_visited DESC;
+    `);
+    res.json(result.rows);
+  } catch(err) {
+    console.error("DB ERROR:",err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+// PATIENTS PROCESS STAGES
+const mapStageKey = (name) => {
+  switch (name.toLowerCase()) {
+    case "enquire":
+      return "enquire";
+    case "evaluation":
+      return "evaluation";
+    case "rehabilitation":
+      return "rehabilitation";
+    case "demo":
+      return "demo";
+    case "trial fit":
+      return "trialFit";
+    case "fitment":
+      return "fitment";
+    case "one-month follow-up":
+      return "oneMonthFollowUp";
+    case "three-month follow-up":
+      return "threeMonthFollowUp";
+    default:
+      return name.toLowerCase().replace(/\s+/g, "");
+  }
+};
+
+app.get("/patients", async (req, res) => {
+  try {
+    const patientsResult = await pool.query(`
+      SELECT
+        p_id,
+        p_name,
+        money_spent
+      FROM patients
+    `);
+
+    const patients = [];
+
+    for (const patient of patientsResult.rows) {
+      const stagesResult = await pool.query(`
+        SELECT
+          s.s_name,
+          ps.status
+        FROM patient_stage ps
+        JOIN stage s ON ps.s_id = s.s_id
+        WHERE ps.p_id = $1
+        ORDER BY s.s_id
+      `, [patient.p_id]);
+
+      const processStages = {};
+      stagesResult.rows.forEach(row => {
+        const key = mapStageKey(row.s_name);
+        processStages[key] = {
+          completed: row.status === "completed",
+        };
+      });
+
+      const stage = getCurrentStage(processStages);
+
+      patients.push({
+        id: patient.p_id,
+        name: patient.p_name,
+        moneySpent: patient.money_spent,
+        stage,
+      });
+    }
+
+    res.json(patients);
+  } catch (err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/patients/:id/stages", async (req,res) => {
+  const id = req.params?.id;
+  if(!id) {
+    return res.status(400).json({error: "Patient ID is required"});
+  }
+  try {
+    const result = await pool.query(`
+      SELECT
+      s.s_name,
+      ps.status,
+      ps.start_date,
+      ps.completed_date
+      FROM patient_stage ps
+      JOIN stage s ON ps.s_id = s.s_id
+      WHERE ps.p_id = $1
+      ORDER BY s.s_id`, 
+    [id]);
+    const processStages = {};
+    result.rows.forEach((row) => {
+      const key = mapStageKey(row.s_name);
+      processStages[key] = {
+        completed: row.status === "completed",
+        date: row.completed_date || row.start_date,
+      };
+    });
+    res.json(processStages);
+  } catch(err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+app.get("/patients/:id/init-stages", async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const today = new Date();
+    const evaluationDate = today;
+    const rehabilitationDate = addDays(evaluationDate, 2);
+    const demoDate = addDays(rehabilitationDate, 2);
+    const trialFitDate = addDays(demoDate, 2);
+    const fitmentDate = addDays(trialFitDate, 2);
+    const oneMonthFollowUpDate = addMonths(fitmentDate, 1);
+    const threeMonthFollowUpDate = addMonths(oneMonthFollowUpDate, 3);
+
+    const evaluationSQLDate = toSQLDate(evaluationDate);
+    const rehabilitationSQLDate = toSQLDate(rehabilitationDate);
+    const demoSQLDate = toSQLDate(demoDate);
+    const trialFitSQLDate = toSQLDate(trialFitDate);
+    const fitmentSQLDate = toSQLDate(fitmentDate);
+    const oneMonthFollowUpSQLDate = toSQLDate(oneMonthFollowUpDate);
+    const threeMonthFollowUpSQLDate = toSQLDate(threeMonthFollowUpDate);
+
+    const existing = await pool.query(
+      "SELECT COUNT(*) FROM patient_stage WHERE p_id = $1",
+      [id]
+    );
+
+    if (Number(existing.rows[0].count) > 0) {
+      return res.status(400).json({
+        message: "Stages already exist for this patient"
+      });
+    }
+
+    await pool.query(
+  `
+  INSERT INTO patient_stage (p_id, s_id, status, start_date, completed_date)
+  SELECT
+    $1,
+    s.s_id,
+    'pending',
+    CASE
+      WHEN LOWER(s.s_name) = 'enquire' THEN NULL
+      WHEN LOWER(s.s_name) = 'evaluation' THEN $2::date
+      WHEN LOWER(s.s_name) = 'rehabilitation' THEN $3::date
+      WHEN LOWER(s.s_name) = 'demo' THEN $4::date
+      WHEN LOWER(s.s_name) = 'trial fit' THEN $5::date
+      WHEN LOWER(s.s_name) = 'fitment' THEN $6::date
+      WHEN LOWER(s.s_name) = 'one-month follow-up' THEN $7::date
+      WHEN LOWER(s.s_name) = 'three-month follow-up' THEN $8::date
+      ELSE NULL
+    END,
+    NULL
+  FROM stage s
+  `,
+  [
+    id,
+    evaluationSQLDate,
+    rehabilitationSQLDate,
+    demoSQLDate,
+    trialFitSQLDate,
+    fitmentSQLDate,
+    oneMonthFollowUpSQLDate,
+    threeMonthFollowUpSQLDate
+  ]
+);
+
+    res.json({
+      message: "Patient stages initialized successfully",
+      patient_id: id
+    });
+
+  } catch (err) {
+    console.error("INIT STAGES ERROR:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// USAGE HOURS GRAPH (PER PATIENT)
+app.get("/patients/:id/usage-graph", async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(`
+      SELECT 
+      log_date AS date,
+      usage_hours AS hours
+      FROM grippy_usage_logs
+      WHERE p_id = $1
+      ORDER BY log_date `,
+    [id]);
+    res.json(result.rows);
+  } catch(err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+// TEMPERATURE GRAPH (PER PATIENT)
+app.get("/patients/:id/temperature-graph", async (req, res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(`
+      SELECT 
+      log_time AS time,
+      device_temp AS temp,
+      ambient_temp AS ambient
+      FROM grippy_temp_logs
+      WHERE p_id = $1
+      ORDER BY log_time`,
+    [id]);
+    res.json(result.rows);
+  } catch(err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+// CYCLES GRAPH (PER PATIENT)
+app.get("/patients/:id/cycles-graph", async (req,res) => {
+  const { id } = req.params;
+  try {
+    const result = await pool.query(`
+      SELECT
+      log_time AS time,
+      cycles
+      FROM grippy_cycle_logs
+      WHERE p_id = $1
+      ORDER BY log_time`,
+    [id]);
+    res.json(result.rows);
+  } catch(err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({error: err.message});
+  }
+});
+
+// MOTOR LOCK GRAPH (PER PATIENT)
+app.get("/patients/:id/motor-lock-graph", async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const result = await pool.query(`
+      SELECT
+        log_time AS time,
+        locks
+      FROM grippy_motor_lock_logs
+      WHERE p_id = $1
+      ORDER BY log_time
+    `, [id]);
+
+    res.json(result.rows);
+  } catch (err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// FALLS GRAPH (PER PATIENT)
+app.get("/patients/:id/falls-graph", async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const result = await pool.query(`
+      SELECT
+        log_time AS time,
+        falls
+      FROM grippy_fall_logs
+      WHERE p_id = $1
+      ORDER BY log_time
+    `, [id]);
+
+    res.json(result.rows);
+  } catch (err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+//PIE CHART USING USAGE HOURS
+app.get("/patients/:id/usage-distribution", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { range } = req.query;
+
+    let days;
+    switch (range) {
+      case "week":
+        days = 7;
+        break;
+      case "month":
+        days = 30;
+        break;
+      case "six_months":
+        days = 180;
+        break;
+      default:
+        return res.status(400).json({ error: "Invalid range" });
+    }
+
+    const result = await pool.query(`
+      SELECT 
+      COALESCE(SUM(usage_hours), 0) AS on_hours
+      FROM grippy_usage_logs
+      WHERE p_id = $1
+      AND log_date >= CURRENT_DATE - INTERVAL '${days} days'`,
+    [id]);
+    const onHours = Number(result.rows[0].on_hours);
+    const totalHours = days * 24;
+    const offHours = totalHours - onHours;
+
+    res.json({
+      onHours,
+      offHours,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Server error" });
+  }
+});
+
+//SERVICE CALL DATES
+app.get("/patients/:id/service-info", async(req,res) => {
+  try {
+    const { id } = req.params;
+    const result = await pool.query(`
+      SELECT
+      p.next_service_call,
+      MAX(c.date_visited) AS last_service_date,
+      CURRENT_DATE - MAX(c.date_visited) AS days_without_issues
+      FROM patients p
+      LEFT JOIN clinician c ON c.p_id = p.p_id
+      WHERE p.p_id = $1
+      GROUP BY p.next_service_call`,
+    [id]);
+    if (result.rows.length === 0) {
+      return res.json({
+        lastServiceCall: null,
+        nextServiceCall: null,
+        daysWithoutIssues: null,
+      });
+    }
+    const row = result.rows[0];
+    res.json({
+      lastServiceCall: row.last_service_date,
+      nextServiceCall: row.next_service_call,
+      daysWithoutIssues: row.days_without_issues,
+    });
+  } catch(err) {
+    console.error(err);
+    res.status(500).json({error: "Server error"});
+  }
+});
+
+const PORT = 5000;
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});

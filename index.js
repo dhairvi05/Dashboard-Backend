@@ -89,14 +89,13 @@ app.post("/clinicians", async (req, res) => {
     date_visited,
     date_sent,
     service_provided,
-    p_id
   } = req.body;
   try {
     const result = await pool.query(
-      `INSERT INTO clinician (cl_name, cl_email, date_visited, date_sent, service_provided, p_id)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO clinician (cl_name, cl_email, date_visited, date_sent, service_provided)
+      VALUES ($1, $2, $3, $4, $5)
       RETURNING *`,
-      [cl_name, cl_email, date_visited, date_sent, service_provided, p_id]
+      [cl_name, cl_email, date_visited, date_sent, service_provided]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -118,7 +117,7 @@ app.get("/clinicians-with-patients", async (req, res) => {
         p.p_id
       FROM clinician c
       JOIN patients p
-        ON c.p_id = p.p_id
+        ON p.cl_id = c.cl_id
     `);
     res.json(result.rows);
     } catch (err) {
@@ -134,39 +133,64 @@ app.get("/clinicians-full", async (req,res) => {
     console.log(
       "CLINICIANS-FULL HIT",
       "projectId =", projectId,
-      "params =", projectId ? [Number(projectId)] : []
+      "params =", projectId ? [Number(projectId)] : [null]
     );
     const result = await pool.query(`
       SELECT DISTINCT ON (p.p_id)
-      p.p_id,
-      p.p_name,
-      p.project_id,
-      p.p_email,
-      p.age,
-      p.money_spent,
-      p.next_service_call,
-      p.usage_hours,
-      p.max_temp,
-      p.min_temp,
-      p.charge_cycles,
-      p.number_of_cycles,
-      p.date_issued,
-      pr.pr_name AS project_name,
-      c.cl_name,
-      c.cl_email,
-      c.date_visited,
-      c.date_sent,
-      c.service_provided,
-      g.g_id,
-      g.status AS g_status,
-      g.issue_date
+        p.p_id,
+        p.p_name,
+        p.age,
+        p.project_id,
+        p.money_spent,
+        pr.pr_name AS project_name,
+
+        c.cl_id,
+        c.cl_name,
+        c.cl_email,
+
+        cs.service_provided,
+        cs.date_visited,
+        cs.date_sent,
+
+        g.g_id,
+        g.status AS g_status,
+        g.issue_date,
+        u.usage_hours,
+        t.max_temp,
+        t.min_temp,
+        ccy.charge_cycle,
+        ccy.number_of_cycles
       FROM patients p
-      LEFT JOIN clinician c ON c.p_id = p.p_id
-      JOIN grippy g ON p.g_id = g.g_id
-      JOIN projects pr ON p.project_id = pr.pr_id
-      ${projectId ? "WHERE p.project_id = $1" : ""}
-      ORDER BY p.p_id, c.date_visited DESC;`,
-    projectId ? [Number(projectId)] : []
+      JOIN grippy g
+        ON p.g_id = g.g_id
+      LEFT JOIN clinician c
+        ON p.cl_id = c.cl_id
+      LEFT JOIN clinician_service cs
+        ON cs.p_id = p.p_id
+      JOIN projects pr
+        ON p.project_id = pr.pr_id
+      LEFT JOIN (
+      SELECT p_id, SUM(usage_hours) AS usage_hours
+      FROM grippy_usage_logs
+      GROUP BY p_id
+    ) u ON u.p_id = p.p_id
+    LEFT JOIN (
+      SELECT p_id,
+             MAX(device_temp) AS max_temp,
+             MIN(device_temp) AS min_temp
+      FROM grippy_temp_logs
+      GROUP BY p_id
+    ) t ON t.p_id = p.p_id
+    LEFT JOIN (
+      SELECT p_id,
+             MAX(cycles) AS charge_cycle,
+             COUNT(*) AS number_of_cycles
+      FROM grippy_cycle_logs
+      GROUP BY p_id
+    ) ccy ON ccy.p_id = p.p_id
+      WHERE ($1::int IS NULL OR p.project_id = $1)
+      ORDER BY p.p_id, cs.date_visited DESC NULLS LAST;`,
+    projectId ? [Number(projectId)] : [null]
   );
     res.json(result.rows);
   } catch(err) {
@@ -259,21 +283,30 @@ app.get("/patients/:id/stages", async (req,res) => {
   try {
     const result = await pool.query(`
       SELECT
+      s.s_id,
       s.s_name,
-      ps.status,
       ps.start_date,
-      ps.completed_date
-      FROM patient_stage ps
-      JOIN stage s ON ps.s_id = s.s_id
-      WHERE ps.p_id = $1
-      ORDER BY s.s_id`, 
+      ps.completed_date,
+      p.s_id AS current_stage_id,
+      CASE
+        WHEN s.s_id < p.s_id THEN 'completed'
+        WHEN s.s_id = p.s_id THEN 'ongoing'
+        ELSE 'due'
+      END AS status
+      FROM stage s
+      LEFT JOIN patient_stage ps
+        ON ps.s_id = s.s_id AND ps.p_id = $1
+      JOIN patients p
+        ON p.p_id = $1
+      ORDER BY s.s_id;`, 
     [id]);
     const processStages = {};
     result.rows.forEach((row) => {
       const key = mapStageKey(row.s_name);
       processStages[key] = {
         completed: row.status === "completed",
-        date: row.completed_date || row.start_date,
+        date: row.completed_date || row.start_date || null,
+        status: row.status,
       };
     });
     res.json(processStages);
@@ -287,8 +320,11 @@ app.get("/patients/:id/init-stages", async (req, res) => {
   const { id } = req.params;
 
   try {
-    const today = new Date();
-    const evaluationDate = today;
+    const { rows } = await pool.query(
+      `SELECT issue_date FROM grippy g JOIN patients p ON p.g_id = g.g_id WHERE p.p_id = $1`,
+    [id]);
+    const baseDate = rows[0]?.issue_date ? new Date(rows[0].issue_date) : new Date();
+    const evaluationDate = baseDate;
     const rehabilitationDate = addDays(evaluationDate, 2);
     const demoDate = addDays(rehabilitationDate, 2);
     const trialFitDate = addDays(demoDate, 2);
@@ -321,9 +357,9 @@ app.get("/patients/:id/init-stages", async (req, res) => {
   SELECT
     $1,
     s.s_id,
-    'pending',
+    'due',
     CASE
-      WHEN LOWER(s.s_name) = 'enquire' THEN NULL
+      WHEN LOWER(s.s_name) = 'enquire' THEN $2::date
       WHEN LOWER(s.s_name) = 'evaluation' THEN $2::date
       WHEN LOWER(s.s_name) = 'rehabilitation' THEN $3::date
       WHEN LOWER(s.s_name) = 'demo' THEN $4::date
@@ -356,6 +392,47 @@ app.get("/patients/:id/init-stages", async (req, res) => {
   } catch (err) {
     console.error("INIT STAGES ERROR:", err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+app.post("/patients/:id/stages/:stageId/start", async (req, res) => {
+  const { id, stageId } = req.params;
+
+  try {
+    await pool.query(
+      `
+      UPDATE patient_stage
+      SET status = 'ongoing'
+      WHERE p_id = $1 AND s_id = $2
+      `,
+      [id, stageId]
+    );
+
+    res.json({ message: "Stage marked as ongoing" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to start stage" });
+  }
+});
+
+app.post("/patients/:id/stages/:stageId/complete", async (req, res) => {
+  const { id, stageId } = req.params;
+
+  try {
+    await pool.query(
+      `
+      UPDATE patient_stage
+      SET status = 'completed',
+          completed_date = CURRENT_DATE
+      WHERE p_id = $1 AND s_id = $2
+      `,
+      [id, stageId]
+    );
+
+    res.json({ message: "Stage completed" });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to complete stage" });
   }
 });
 
@@ -507,13 +584,14 @@ app.get("/patients/:id/service-info", async(req,res) => {
     const { id } = req.params;
     const result = await pool.query(`
       SELECT
-      p.next_service_call,
-      MAX(c.date_visited) AS last_service_date,
-      CURRENT_DATE - MAX(c.date_visited) AS days_without_issues
+        p.next_service_call,
+        MAX(cs.date_visited) AS last_service_date,
+        CURRENT_DATE - MAX(cs.date_visited) AS days_without_issues
       FROM patients p
-      LEFT JOIN clinician c ON c.p_id = p.p_id
+      LEFT JOIN clinician_service cs
+        ON cs.p_id = p.p_id
       WHERE p.p_id = $1
-      GROUP BY p.next_service_call`,
+      GROUP BY p.next_service_call;`,
     [id]);
     if (result.rows.length === 0) {
       return res.json({
@@ -532,6 +610,20 @@ app.get("/patients/:id/service-info", async(req,res) => {
     console.error(err);
     res.status(500).json({error: "Server error"});
   }
+});
+
+app.post("/patients/:id/service", async (req, res) => {
+  const { id } = req.params;
+  const { cl_id, service_provided, date_visited, date_sent } = req.body;
+
+  await pool.query(`
+    INSERT INTO clinician_service
+      (cl_id, p_id, service_provided, date_visited, date_sent)
+    VALUES ($1, $2, $3, $4, $5)`,
+    [cl_id, id, service_provided, date_visited, date_sent]
+  );
+
+  res.json({ message: "Service recorded" });
 });
 
 const PORT = 5000;

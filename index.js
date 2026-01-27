@@ -20,28 +20,28 @@ const toSQLDate = (date) => {
   return date.toISOString().split("T")[0]; 
 };
 
-const STAGE_ORDER = [
-  'enquire',
-  'evaluation',
-  'rehabilitation',
-  'demo',
-  'trialFit',
-  'fitment',
-  'oneMonthFollowUp',
-  'threeMonthFollowUp',
-];
+// const STAGE_ORDER = [
+//   'enquire',
+//   'evaluation',
+//   'rehabilitation',
+//   'demo',
+//   'trialFit',
+//   'fitment',
+//   'oneMonthFollowUp',
+//   'threeMonthFollowUp',
+// ];
 
-function getCurrentStage(processStages) {
-  let currentStage = 1;
+// function getCurrentStage(processStages) {
+//   let currentStage = 1;
 
-  STAGE_ORDER.forEach((stageKey, index) => {
-    if (processStages?.[stageKey]?.completed) {
-      currentStage = index + 1;
-    }
-  });
+//   STAGE_ORDER.forEach((stageKey, index) => {
+//     if (processStages?.[stageKey]?.completed) {
+//       currentStage = index + 1;
+//     }
+//   });
 
-  return currentStage;
-}
+//   return currentStage;
+// }
 
 app.use(cors());
 app.use(express.json());
@@ -62,7 +62,7 @@ app.get("/test-route", (req, res) => {
 app.get("/projects", async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT pr_id, pr_name FROM projects ORDER BY pr_id`
+      SELECT pr_id, pr_name FROM public.projects ORDER BY pr_id`
     );
     res.json(result.rows);
   } catch(err) {
@@ -74,7 +74,7 @@ app.get("/projects", async (req, res) => {
 // CLINICIANS
 app.get("/clinicians", async (req, res) => {
   try {
-    const result = await pool.query("SELECT * FROM clinician");
+    const result = await pool.query("SELECT * FROM public.clinician");
     res.json(result.rows);
   } catch (err) {
     console.error("DB ERROR:", err.message);
@@ -115,8 +115,8 @@ app.get("/clinicians-with-patients", async (req, res) => {
         c.date_visited,
         c.service_provided,
         p.p_id
-      FROM clinician c
-      JOIN patients p
+      FROM public.clinician c
+      JOIN public.patients p
         ON p.cl_id = c.cl_id
     `);
     res.json(result.rows);
@@ -155,37 +155,24 @@ app.get("/clinicians-full", async (req,res) => {
         g.g_id,
         g.status AS g_status,
         g.issue_date,
-        u.usage_hours,
-        t.max_temp,
-        t.min_temp,
-        ccy.charge_cycle,
-        ccy.number_of_cycles
-      FROM patients p
-      JOIN grippy g
+        
+        ccy.charge_cycle
+        
+      FROM public.patients p
+      JOIN public.grippy g
         ON p.g_id = g.g_id
-      LEFT JOIN clinician c
+      LEFT JOIN public.clinician c
         ON p.cl_id = c.cl_id
-      LEFT JOIN clinician_service cs
+      LEFT JOIN public.clinician_service cs
         ON cs.p_id = p.p_id
-      JOIN projects pr
+      JOIN public.projects pr
         ON p.project_id = pr.pr_id
-      LEFT JOIN (
-      SELECT p_id, SUM(usage_hours) AS usage_hours
-      FROM grippy_usage_logs
-      GROUP BY p_id
-    ) u ON u.p_id = p.p_id
+    
     LEFT JOIN (
       SELECT p_id,
-             MAX(device_temp) AS max_temp,
-             MIN(device_temp) AS min_temp
-      FROM grippy_temp_logs
-      GROUP BY p_id
-    ) t ON t.p_id = p.p_id
-    LEFT JOIN (
-      SELECT p_id,
-             MAX(cycles) AS charge_cycle,
-             COUNT(*) AS number_of_cycles
-      FROM grippy_cycle_logs
+             MAX(cycles) AS charge_cycle
+             
+      FROM public.grippy_cycle_logs
       GROUP BY p_id
     ) ccy ON ccy.p_id = p.p_id
       WHERE ($1::int IS NULL OR p.project_id = $1)
@@ -231,48 +218,25 @@ app.get("/patients", async (req, res) => {
       SELECT
         p_id,
         p_name,
-        money_spent
-      FROM patients
+        money_spent,
+        s_id
+      FROM public.patients
       ${projectId ? "WHERE project_id = $1" : ""}`,
     projectId ? [projectId] : []
   );
 
-    const patients = [];
-
-    for (const patient of patientsResult.rows) {
-      const stagesResult = await pool.query(`
-        SELECT
-          s.s_name,
-          ps.status
-        FROM patient_stage ps
-        JOIN stage s ON ps.s_id = s.s_id
-        WHERE ps.p_id = $1
-        ORDER BY s.s_id
-      `, [patient.p_id]);
-
-      const processStages = {};
-      stagesResult.rows.forEach(row => {
-        const key = mapStageKey(row.s_name);
-        processStages[key] = {
-          completed: row.status === "completed",
-        };
-      });
-
-      const stage = getCurrentStage(processStages);
-
-      patients.push({
-        id: patient.p_id,
-        name: patient.p_name,
-        moneySpent: patient.money_spent,
-        stage,
-      });
-    }
-
+    const patients = patientsResult.rows.map(p => ({
+      id: p.p_id,
+      name: p.p_name,
+      moneySpent: p.money_spent,
+      stage: p.s_id,
+    }));
     res.json(patients);
   } catch (err) {
     console.error("DB ERROR:", err.message);
     res.status(500).json({ error: err.message });
   }
+  console.log("🔥 NEW /patients endpoint HIT");
 });
 
 app.get("/patients/:id/stages", async (req,res) => {
@@ -293,10 +257,10 @@ app.get("/patients/:id/stages", async (req,res) => {
         WHEN s.s_id = p.s_id THEN 'ongoing'
         ELSE 'due'
       END AS status
-      FROM stage s
-      LEFT JOIN patient_stage ps
+      FROM public.stage s
+      LEFT JOIN public.patient_stage ps
         ON ps.s_id = s.s_id AND ps.p_id = $1
-      JOIN patients p
+      JOIN public.patients p
         ON p.p_id = $1
       ORDER BY s.s_id;`, 
     [id]);
@@ -321,7 +285,7 @@ app.get("/patients/:id/init-stages", async (req, res) => {
 
   try {
     const { rows } = await pool.query(
-      `SELECT issue_date FROM grippy g JOIN patients p ON p.g_id = g.g_id WHERE p.p_id = $1`,
+      `SELECT issue_date FROM public.grippy g JOIN public.patients p ON p.g_id = g.g_id WHERE p.p_id = $1`,
     [id]);
     const baseDate = rows[0]?.issue_date ? new Date(rows[0].issue_date) : new Date();
     const evaluationDate = baseDate;
@@ -341,7 +305,7 @@ app.get("/patients/:id/init-stages", async (req, res) => {
     const threeMonthFollowUpSQLDate = toSQLDate(threeMonthFollowUpDate);
 
     const existing = await pool.query(
-      "SELECT COUNT(*) FROM patient_stage WHERE p_id = $1",
+      "SELECT COUNT(*) FROM public.patient_stage WHERE p_id = $1",
       [id]
     );
 
@@ -370,7 +334,7 @@ app.get("/patients/:id/init-stages", async (req, res) => {
       ELSE NULL
     END,
     NULL
-  FROM stage s
+  FROM public.stage s
   `,
   [
     id,
@@ -444,7 +408,7 @@ app.get("/patients/:id/usage-graph", async (req, res) => {
       SELECT 
       log_date AS date,
       usage_hours AS hours
-      FROM grippy_usage_logs
+      FROM public.grippy_usage_logs
       WHERE p_id = $1
       ORDER BY log_date `,
     [id]);
@@ -464,7 +428,7 @@ app.get("/patients/:id/temperature-graph", async (req, res) => {
       log_time AS time,
       device_temp AS temp,
       ambient_temp AS ambient
-      FROM grippy_temp_logs
+      FROM public.grippy_temp_logs
       WHERE p_id = $1
       ORDER BY log_time`,
     [id]);
@@ -483,7 +447,7 @@ app.get("/patients/:id/cycles-graph", async (req,res) => {
       SELECT
       log_time AS time,
       cycles
-      FROM grippy_cycle_logs
+      FROM public.grippy_cycle_logs
       WHERE p_id = $1
       ORDER BY log_time`,
     [id]);
@@ -503,7 +467,7 @@ app.get("/patients/:id/motor-lock-graph", async (req, res) => {
       SELECT
         log_time AS time,
         locks
-      FROM grippy_motor_lock_logs
+      FROM public.grippy_motor_lock_logs
       WHERE p_id = $1
       ORDER BY log_time
     `, [id]);
@@ -524,7 +488,7 @@ app.get("/patients/:id/falls-graph", async (req, res) => {
       SELECT
         log_time AS time,
         falls
-      FROM grippy_fall_logs
+      FROM public.grippy_fall_logs
       WHERE p_id = $1
       ORDER BY log_time
     `, [id]);
@@ -560,7 +524,7 @@ app.get("/patients/:id/usage-distribution", async (req, res) => {
     const result = await pool.query(`
       SELECT 
       COALESCE(SUM(usage_hours), 0) AS on_hours
-      FROM grippy_usage_logs
+      FROM public.grippy_usage_logs
       WHERE p_id = $1
       AND log_date >= CURRENT_DATE - INTERVAL '${days} days'`,
     [id]);
@@ -587,8 +551,8 @@ app.get("/patients/:id/service-info", async(req,res) => {
         p.next_service_call,
         MAX(cs.date_visited) AS last_service_date,
         CURRENT_DATE - MAX(cs.date_visited) AS days_without_issues
-      FROM patients p
-      LEFT JOIN clinician_service cs
+      FROM public.patients p
+      LEFT JOIN public.clinician_service cs
         ON cs.p_id = p.p_id
       WHERE p.p_id = $1
       GROUP BY p.next_service_call;`,

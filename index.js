@@ -217,17 +217,24 @@ const mapStageKey = (name) => {
 
 app.get("/patients", async (req, res) => {
   const { projectId } = req.query;
+
   try {
-    const patientsResult = await pool.query(`
+    let query = `
       SELECT
         p_id,
         p_name,
         money_spent,
         s_id
       FROM public.patients
-      ${projectId ? "WHERE project_id = $1" : ""}`,
-    projectId ? [projectId] : []
-  );
+    `;
+    const params = [];
+
+    if (projectId && !isNaN(Number(projectId))) {
+      query += " WHERE project_id = $1";
+      params.push(Number(projectId));
+    }
+
+    const patientsResult = await pool.query(query, params);
 
     const patients = patientsResult.rows.map(p => ({
       id: p.p_id,
@@ -235,12 +242,12 @@ app.get("/patients", async (req, res) => {
       moneySpent: p.money_spent,
       stage: p.s_id,
     }));
+
     res.json(patients);
   } catch (err) {
-    console.error("DB ERROR:", err.message);
-    res.status(500).json({ error: err.message });
+    console.error("DB ERROR in /patients:", err);
+    res.status(500).json({ error: "Failed to fetch patients" });
   }
-  console.log("🔥 NEW /patients endpoint HIT");
 });
 
 app.get("/patients/:id/stages", async (req,res) => {
@@ -598,3 +605,7 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
+
+
+//   ${projectId ? "WHERE project_id = $1" : ""}`,
+    // projectId ? [projectId] : []

@@ -59,6 +59,15 @@ app.get("/debug-db", async (req, res) => {
   res.json(result.rows[0]);
 });
 
+app.get("/debug-tables", async (req, res) => {
+  const result = await pool.query(`
+    SELECT tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+  `);
+  res.json(result.rows);
+});
+
 app.get("/", (req, res) => {
   res.send("Backend is running");
 });

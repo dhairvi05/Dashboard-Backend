@@ -54,17 +54,9 @@ pool.query("SELECT 1")
   .then(() => console.log("PostgreSQL connected successfully"))
   .catch(err => console.error("PostgreSQL connection error", err));
 
-  app.get("/debug-db", async (req, res) => {
-  try {
-    const result = await pool.query(`
-      SELECT
-        current_database() AS db,
-        current_schema() AS schema
-    `);
-    res.json(result.rows[0]);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.get("/debug-db", async (req, res) => {
+  const result = await pool.query("SELECT current_database(), current_schema()");
+  res.json(result.rows[0]);
 });
 
 app.get("/", (req, res) => {

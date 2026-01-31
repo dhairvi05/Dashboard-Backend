@@ -54,6 +54,19 @@ pool.query("SELECT 1")
   .then(() => console.log("PostgreSQL connected successfully"))
   .catch(err => console.error("PostgreSQL connection error", err));
 
+  app.get("/debug-db", async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT
+        current_database() AS db,
+        current_schema() AS schema
+    `);
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get("/", (req, res) => {
   res.send("Backend is running");
 });
@@ -224,7 +237,7 @@ app.get("/patients", async (req, res) => {
         p_id,
         p_name,
         money_spent,
-        s_id
+        COALESCE(s_id, 0) AS s_id
       FROM public.patients
     `;
     const params = [];
@@ -234,16 +247,18 @@ app.get("/patients", async (req, res) => {
       params.push(Number(projectId));
     }
 
-    const patientsResult = await pool.query(query, params);
+    const { rows } = await pool.query(query, params);
 
-    const patients = patientsResult.rows.map(p => ({
-      id: p.p_id,
-      name: p.p_name,
-      moneySpent: p.money_spent,
-      stage: p.s_id,
-    }));
+    // const patientsResult = await pool.query(query, params);
 
-    res.json(patients);
+    // const patients = patientsResult.rows.map(p => ({
+    //   id: p.p_id,
+    //   name: p.p_name,
+    //   moneySpent: p.money_spent,
+    //   stage: p.s_id,
+    // }));
+
+    res.json(rows);
   } catch (err) {
     console.error("DB ERROR in /patients:", err);
     res.status(500).json({ error: "Failed to fetch patients" });

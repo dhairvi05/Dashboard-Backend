@@ -57,6 +57,10 @@ app.use((req, res, next) => {
   next();
 });
 
+// app.use(cors({
+//   origin: true, // allow all origins temporarily
+// }));
+
 pool.query("SELECT 1")
   .then(() => console.log("PostgreSQL connected successfully"))
   .catch(err => console.error("PostgreSQL connection error", err));

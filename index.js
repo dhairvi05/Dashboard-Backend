@@ -48,7 +48,8 @@ app.use(cors({
     "http://localhost:5173",
     "https://patdashboard.netlify.app"
   ],
-  methods: ["GET", "POST", "PUT", "DELETE"],
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
   // credentials: true
 }));
 app.use(express.json());

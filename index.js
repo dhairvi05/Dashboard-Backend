@@ -43,21 +43,13 @@ const toSQLDate = (date) => {
 //   return currentStage;
 // }
 
-const corsOptions = {
+app.use(cors({
   origin: "*",
-  methods: ["GET", "POST", "PUT", "DELETE"],
-};
-app.use(cors(corsOptions));
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  exposedHeaders: ["Content-Type", "Authorization"],
+  // credentials: true
+}));
 app.use(express.json());
-
-app.use((req, res, next) => {
-  console.log("REQ:", req.method, req.url);
-  next();
-});
-
-// app.use(cors({
-//   origin: true, // allow all origins temporarily
-// }));
 
 pool.query("SELECT 1")
   .then(() => console.log("PostgreSQL connected successfully"))

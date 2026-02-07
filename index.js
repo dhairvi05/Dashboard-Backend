@@ -43,17 +43,19 @@ const toSQLDate = (date) => {
 //   return currentStage;
 // }
 
-app.use(cors({
+const corsOptions = {
   origin: [
     "http://localhost:5173",
     "https://patdashboard.netlify.app"
   ],
-  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
-  // credentials: true
-}));
-app.options("*", cors());
-app.use(express.json());
+  methods: ["GET", "POST", "PUT", "DELETE"],
+};
+app.use(cors(corsOptions));
+
+app.use((req, res, next) => {
+  console.log("REQ:", req.method, req.url);
+  next();
+});
 
 pool.query("SELECT 1")
   .then(() => console.log("PostgreSQL connected successfully"))

@@ -48,6 +48,7 @@ const corsOptions = {
   methods: ["GET", "POST", "PUT", "DELETE"],
 };
 app.use(cors(corsOptions));
+app.use(express.json());
 
 app.use((req, res, next) => {
   console.log("REQ:", req.method, req.url);

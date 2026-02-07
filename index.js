@@ -44,10 +44,7 @@ const toSQLDate = (date) => {
 // }
 
 const corsOptions = {
-  origin: [
-    "http://localhost:5173",
-    "https://patdashboard.netlify.app"
-  ],
+  origin: "*",
   methods: ["GET", "POST", "PUT", "DELETE"],
 };
 app.use(cors(corsOptions));

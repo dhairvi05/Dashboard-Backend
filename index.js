@@ -236,11 +236,14 @@ app.get("/patients", async (req, res) => {
   try {
     let query = `
       SELECT
-        p_id,
-        p_name,
-        money_spent,
-        COALESCE(s_id, 0) AS s_id
-      FROM public.patients
+        p.p_id,
+        p.p_name,
+        p.money_spent::int AS money_spent,
+        COALESCE(p.s_id, 0) AS s_id,
+        pr.pr_name AS project
+      FROM public.patients p
+      LEFT JOIN public.projects pr
+        ON p.project_id = pr.pr_id
     `;
     const params = [];
 
@@ -260,7 +263,15 @@ app.get("/patients", async (req, res) => {
     //   stage: p.s_id,
     // }));
 
-    res.json(rows);
+    // res.json(rows);
+    const patients = rows.map(p => ({
+      id: p.p_id,
+      name: p.p_name,
+      moneySpent: p.money_spent,
+      stage: p.s_id,
+      project: p.project,
+    }));
+    res.json(patients);
   } catch (err) {
     console.error("DB ERROR in /patients:", err);
     res.status(500).json({ error: "Failed to fetch patients" });

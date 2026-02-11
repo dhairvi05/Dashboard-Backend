@@ -319,6 +319,35 @@ app.get("/patients/:id/stages", async (req,res) => {
   }
 });
 
+app.post("/patients", async (req, res) => {
+  const { name, moneySpent, stage, projectId } = req.body;
+  if (!name || !stage || !moneySpent) {
+    return res.status(400).json({ error: "Missing required fields" });
+  }
+  try {
+    const result = await pool.query(
+      `INSERT INTO public.patients
+        (p_name, money_spent, s_id, project_id)
+      VALUES ($1, $2, $3, $4)
+      RETURNING p_id
+      `,
+      [
+        name, 
+        Number(moneySpent), 
+        Number(stage), 
+        projectId ?? null,
+      ]
+    );
+    res.status(201).json({
+      message: "Patient added successfully",
+      id: result.rows[0].p_id,
+    });
+  } catch (err) {
+    console.error("DB ERROR:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+})
+
 app.get("/patients/:id/init-stages", async (req, res) => {
   const { id } = req.params;
 

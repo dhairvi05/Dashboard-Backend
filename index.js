@@ -4,6 +4,8 @@ const pool = require("./db");
 
 const app = express();
 
+console.log("DB URL USED:", process.env.DATABASE_URL);
+
 const addDays = (date, days) => {
   const d = new Date(date);
   d.setDate(d.getDate() + days);
@@ -76,8 +78,6 @@ app.get("/", (req, res) => {
 app.get("/test-route", (req, res) => {
   res.send("Test route working");
 });
-
-console.log("DB URL USED:", process.env.DATABASE_URL);
 
 // PROJECTS
 app.get("/projects", async (req, res) => {

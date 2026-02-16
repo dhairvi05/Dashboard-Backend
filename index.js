@@ -180,7 +180,7 @@ app.get("/clinicians-full", async (req,res) => {
         ccy.charge_cycle
         
       FROM public.patients p
-      JOIN public.grippy g
+      LEFT JOIN public.grippy g
         ON p.g_id = g.g_id
       LEFT JOIN public.clinician c
         ON p.cl_id = c.cl_id

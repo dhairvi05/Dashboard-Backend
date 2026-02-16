@@ -77,6 +77,8 @@ app.get("/test-route", (req, res) => {
   res.send("Test route working");
 });
 
+console.log("DB URL USED:", process.env.DATABASE_URL);
+
 // PROJECTS
 app.get("/projects", async (req, res) => {
   try {

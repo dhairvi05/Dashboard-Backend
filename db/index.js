@@ -12,6 +12,7 @@ new Pool ({
   // For production always live
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 2000,
+  max: 5,
 }) :
 new Pool({
   host: process.env.DB_HOST,

@@ -9,6 +9,9 @@ const pool = hasDatabaseUrl ?
 new Pool ({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
+  // For production always live
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 2000,
 }) :
 new Pool({
   host: process.env.DB_HOST,
@@ -20,6 +23,11 @@ new Pool({
 
 pool.on("connect", () => {
   console.log("Connected to PostgreSQL");
+});
+
+// For production always live
+pool.on("error", (err) => {
+  console.error("Unexpected DB error:", err.message);
 });
 
 module.exports = pool;

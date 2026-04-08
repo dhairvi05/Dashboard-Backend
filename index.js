@@ -254,7 +254,18 @@ app.get("/patients", async (req, res) => {
       params.push(Number(projectId));
     }
 
-    const { rows } = await pool.query(query, params);
+    // For production always live
+    //const { rows } = await pool.query(query, params);
+    let rows;
+    try {
+      const result = await pool.query(query, params);
+      rows = result.rows;
+    } catch (err) {
+      console.log("Retrying DB query after error:");
+      await new Promise(res => setTimeout(res, 2000)); 
+      const result = await pool.query(query, params);
+      rows = result.rows;
+    }
 
     // const patientsResult = await pool.query(query, params);
 
